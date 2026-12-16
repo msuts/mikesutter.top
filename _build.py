@@ -56,7 +56,10 @@ _content/<section>.txt becomes <section>/<section>_index.html
 
   A list line is "Link text | file | date" (the date is optional), with the
   file relative to the section folder. The link is bold unless the link
-  text has its own <b>.
+  text has its own <b>. A list with no lines yet shows "Nothing here yet."
+  The intro paragraphs are optional. To start a section, use "New section..."
+  in the form (or _new.plan_section): it writes this file and links the
+  section from the homepage.
 
 _content/<section>/<path>.txt or .md becomes <section>/<path>.html (an
 article or a trip report)
@@ -120,6 +123,7 @@ ARTICLE_KEYS = {'title', 'heading', 'description'}
 # Written into a new article by _new.py; _publish.py won't publish either.
 PLACEHOLDER = 'WRITE HERE.'
 DESCRIBE = 'DESCRIBE HERE.'
+EMPTY_LIST = 'Nothing here yet.'  # shown under a section list with no entries
 
 BLOCK_TAG = re.compile(r'<(ul|ol|li|div|p|h[1-6]|blockquote|table|hr|img|figure|'
                        r'pre|dl|br|iframe|video|audio)\b', re.I)
@@ -473,12 +477,12 @@ class Site:
                 self.listed.add(out)
                 self.link(name, n, page, target)
                 lis.append(list_item(text, target, date))
+            items_html = ('            <ul>\n' + page_list(lis) + '            </ul>\n'
+                          if lis else f'            <p>{EMPTY_LIST}</p>\n')
             lists.append('        <div class="pages-list">\n'
                          f'            <h2>{amp(heading)}</h2>\n'
-                         '            <ul>\n'
-                         + page_list(lis)
-                         + '            </ul>\n'
-                         '        </div>\n')
+                         + items_html
+                         + '        </div>\n')
 
         self.pages[page] = (
             head(f'{SITE_NAME} - {header["title"]}', header['description'], page)

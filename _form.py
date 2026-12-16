@@ -10,6 +10,10 @@ The form does what _new.py and _publish.py do, with the same code:
   New post   trip report or article, written in Markdown (stored as a .md
              file in _content/), with pictures
   Edit page  load any article or trip report, change it, publish it again
+  New section...  (last choice in the Section list) a section page with an
+             empty Articles list, linked from the homepage; a homepage entry
+             with the same name and no link yet becomes that link. It is
+             published at once, like a page (see _new.plan_section).
   Preview    the page exactly as the build makes it, with the build's checks
   Publish    create or change the page's files, list it, add the Latest
              Updates line, build, check, commit only those files and push.
@@ -349,9 +353,36 @@ def act_upload(query, data):
     return {'name': fname, 'snippet': snippet, 'kb': len(data) // 1024}
 
 
+def act_section(data):
+    """"New section...": with dry, what it would do; otherwise publish it
+    the same way as a page (build, check, commit only its two files, push,
+    undo everything on a problem)."""
+    name = data.get('name', '')
+    try:
+        linked = _new.plain_entry(name) is not None
+        plan = _new.plan_section(name, data.get('folder', ''),
+                                 data.get('description', ''), data.get('intro', ''))
+    except _new.Refused as e:
+        raise Problem(str(e))
+    summary = {'slug': plan.section, 'title': plan.title, 'linked': linked,
+               'entry': plan.entry, 'file': rel(plan.source),
+               'text': plan.files[plan.source], 'address': rel(plan.page)}
+    if data.get('dry'):
+        return summary
+    try:
+        result = _publish.publish_plan(plan, message=f'Add {plan.title} section')
+    except _publish.Stop as e:
+        return {'ok': False, 'error': str(e), 'log': e.log}
+    result.update(summary, ok=True, files=[rel(p) for p in plan.files])
+    return result
+
+
 def act(path, data):
     if path == '/api/state':
         return {'sections': sections(), 'drafts': list_drafts(),
+                'plain_entries': [{'name': n, 'note': note} for _, n, target, note
+                                  in _new.homepage_entries() if not target],
+                'reserved': sorted(_new.RESERVED),
                 'today': datetime.date.today().isoformat(),
                 'trip_section': _new.TRIP_SECTION, 'site': _publish.live_url()}
     if path == '/api/pages':
@@ -378,6 +409,8 @@ def act(path, data):
         return act_preview(data)
     if path == '/api/publish':
         return act_publish(data)
+    if path == '/api/section':
+        return act_section(data)
     raise Problem(f'unknown action {path}')
 
 
@@ -602,6 +635,7 @@ APP = r'''<!DOCTYPE html>
 </nav>
 
 <div id="drafts" class="box warn hidden"></div>
+<div id="notice"></div>
 
 <section id="edit-list" class="hidden">
   <label for="filter">Find a page</label>
@@ -638,6 +672,31 @@ APP = r'''<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="new-section" class="box hidden">
+    <b>New section</b>
+    <div class="row">
+      <div><label for="ns-name">Name</label><input type="text" id="ns-name" placeholder="Music &amp; Vinyl"></div>
+      <div><label for="ns-folder">Folder name</label><input type="text" id="ns-folder" placeholder="music">
+        <div class="hint" id="ns-folder-hint"></div></div>
+    </div>
+    <div class="row">
+      <div><label for="ns-desc">Homepage description</label><input type="text" id="ns-desc">
+        <div class="hint" id="ns-desc-hint"></div></div>
+    </div>
+    <div class="row">
+      <div><label for="ns-intro">Intro (optional)</label><textarea id="ns-intro" style="height:70px"></textarea>
+        <div class="hint">Shown above the list of articles, one paragraph per line. Leave empty for none.</div></div>
+    </div>
+    <div id="ns-match" class="box warn hidden"></div>
+    <div class="actions">
+      <button type="button" id="ns-create" class="primary">Create section</button>
+      <button type="button" id="ns-cancel">Cancel</button>
+      <span id="ns-busy" class="small"></span>
+    </div>
+    <div id="ns-result"></div>
+  </div>
+
+  <div id="post-fields">
   <div class="row">
     <div><label for="title" id="title-label">Title</label><input type="text" id="title">
       <div class="hint" id="title-hint"></div></div>
@@ -676,6 +735,7 @@ APP = r'''<!DOCTYPE html>
   <div id="result"></div>
   <div id="preview-info" class="small"></div>
   <iframe id="frame" class="hidden" title="Preview"></iframe>
+  </div>
 </section>
 
 <dialog id="dlg"><p id="dlg-text"></p><div id="dlg-buttons" class="actions"></div></dialog>
@@ -686,7 +746,7 @@ const TOKEN = "__TOKEN__";
 const TAB = Math.random().toString(36).slice(2);
 const $ = id => document.getElementById(id);
 let state = {}, key = null, mode = 'new', source = '', format = 'md';
-let dirty = false, saveTimer = null;
+let dirty = false, saveTimer = null, lastSection = '';
 
 async function api(path, data) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Token': TOKEN},
@@ -737,6 +797,7 @@ function layout() {
   $('article-fields').classList.toggle('hidden', trip || edit);
   $('heading-row').classList.toggle('hidden', !edit);
   $('section').disabled = trip;
+  if (trip || edit) { $('new-section').classList.add('hidden'); $('post-fields').classList.remove('hidden'); }
   if (trip && !edit) $('section').value = state.trip_section;
   $('title-label').textContent = edit ? 'Title (browser tab)' : (trip ? 'Title (optional)' : 'Title');
   $('title-hint').textContent = trip && !edit ? 'Leave empty for "Park Trip Report - dates".' : '';
@@ -749,7 +810,13 @@ function layout() {
   $('editing').innerHTML = edit ? 'Editing <b>' + esc(source) + '</b> &nbsp; <button type="button" id="stop-edit">Start a new post instead</button>' : '';
   if (edit) $('stop-edit').onclick = () => startNew();
 }
+function fillSections() {
+  $('section').innerHTML = state.sections.map(s => '<option value="' + esc(s.slug) + '">' + esc(s.title) + '</option>').join('') +
+    '<option value="__new__">New section…</option>';
+}
 function fillLists() {
+  if ($('section').value === '__new__') $('section').value = lastSection || state.trip_section;
+  lastSection = $('section').value;
   const sec = (state.sections || []).find(s => s.slug === $('section').value);
   const lists = sec ? sec.lists : [];
   $('list').innerHTML = lists.map(l => '<option>' + esc(l) + '</option>').join('');
@@ -758,7 +825,7 @@ function fillLists() {
 function startNew() {
   key = null; dirty = false;
   fill({mode: 'new', type: 'trip', date: state.today});
-  $('result').innerHTML = ''; $('frame').classList.add('hidden'); $('preview-info').textContent = '';
+  $('result').innerHTML = ''; $('notice').innerHTML = ''; $('frame').classList.add('hidden'); $('preview-info').textContent = '';
   showTab('new');
 }
 
@@ -775,7 +842,7 @@ async function saveDraft() {
   return key;
 }
 function showDrafts() {
-  const box = $('drafts'), list = state.drafts || [];
+  const box = $('drafts'), list = (state.drafts || []).filter(d => d.key !== key);  // not the one open here
   box.classList.toggle('hidden', !list.length);
   box.innerHTML = '<b>Unfinished drafts</b>' + list.map(d =>
     '<div style="margin-top:6px">' + esc(d.what) + ' <span class="small">(saved ' + esc(d.saved.replace('T', ' ')) + ')</span> ' +
@@ -912,6 +979,75 @@ async function addPictures(files) {
   }
 }
 
+// ---------------------------------------------------------------- new section
+// "New section…" in the Section list: makes _content/<folder>.txt with an
+// empty Articles list and links it from the homepage (see _new.plan_section).
+let nsFolderTouched = false, nsDescFromHome = false;
+function slugOf(t) {
+  return t.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/<[^>]+>/g, '')
+          .replace(/&/g, ' and ').replace(/['’".]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+function folderFrom(name) { return slugOf(name.split('&')[0]) || slugOf(name); }
+function homeMatch(name) {
+  const k = s => s.trim().split(/\s+/).join(' ').toLowerCase();
+  return name.trim() ? (state.plain_entries || []).find(e => k(e.name) === k(name)) : null;
+}
+function openNewSection() {
+  $('new-section').classList.remove('hidden'); $('post-fields').classList.add('hidden');
+  ['ns-name', 'ns-folder', 'ns-desc', 'ns-intro'].forEach(i => $(i).value = '');
+  $('ns-result').innerHTML = ''; nsFolderTouched = false; nsDescFromHome = false;
+  nsUpdate(); $('ns-name').focus();
+}
+function closeNewSection(slug) {
+  $('new-section').classList.add('hidden'); $('post-fields').classList.remove('hidden');
+  fillSections(); $('section').value = slug || lastSection || state.trip_section; fillLists();
+}
+function nsUpdate() {
+  const m = homeMatch($('ns-name').value);
+  if (!nsFolderTouched) $('ns-folder').value = folderFrom($('ns-name').value);
+  const f = $('ns-folder').value.trim() || 'folder';
+  $('ns-folder-hint').textContent = 'Its page will be ' + state.site + f + '/' + f + '_index.html. It can\'t change later.';
+  if (m) {
+    $('ns-desc').value = m.note; $('ns-desc').readOnly = true; nsDescFromHome = true;
+    $('ns-desc-hint').textContent = 'From the homepage entry, kept as it is (to change it, edit _content/index.txt).';
+    $('ns-match').innerHTML = '<b>' + esc(m.name) + '</b> is already on the homepage, without a link. ' +
+      'Create section will turn that entry into a link to the new section and keep its description; ' +
+      'it will not add a second entry.';
+    $('ns-match').classList.remove('hidden');
+  } else {
+    if (nsDescFromHome) { $('ns-desc').value = ''; nsDescFromHome = false; }
+    $('ns-desc').readOnly = false;
+    $('ns-desc-hint').textContent = 'One line, next to the link on the homepage. Also the section page\'s description for search engines.';
+    $('ns-match').classList.add('hidden');
+  }
+}
+async function nsCreate() {
+  const data = {name: $('ns-name').value, folder: $('ns-folder').value.trim(),
+                description: $('ns-desc').value, intro: $('ns-intro').value};
+  const nsShow = (kind, html) => $('ns-result').innerHTML = '<div class="box ' + kind + '">' + html + '</div>';
+  const d = await api('/api/section', Object.assign({dry: true}, data));
+  if (d.error) { nsShow('error', esc(d.error)); return; }
+  const go = await ask('Create the "' + d.title + '" section now? ' +
+    (d.linked ? 'The homepage entry "' + d.title + '" becomes a link, with its description as it is.'
+              : 'This homepage entry is added: ' + d.entry) +
+    ' Its page (' + d.address + ') says "Nothing here yet." until its first article. ' +
+    'This commits ' + d.file + ' and _content/index.txt and pushes them to GitHub, which puts them on the live site.',
+    [['Create and publish', true, 'primary'], ['Cancel', false]]);
+  if (go !== true) return;
+  $('ns-create').disabled = $('ns-cancel').disabled = true;
+  $('ns-busy').textContent = 'Publishing… (building, checking, committing, pushing)';
+  const r = await api('/api/section', data);
+  $('ns-create').disabled = $('ns-cancel').disabled = false; $('ns-busy').textContent = '';
+  const log = r.log ? '<details><summary>Git commands run</summary><pre>' + esc(r.log.join('\n')) + '</pre></details>' : '';
+  if (!r.ok) { nsShow('error', '<b>Not created.</b>\n' + esc(r.error) + log); return; }
+  await refreshState();
+  document.querySelector('input[name=type][value=article]').checked = true;
+  closeNewSection(r.slug); layout(); fillLists();
+  $('notice').innerHTML = '<div class="box ok"><b>Created the ' + esc(r.title) + ' section</b> as commit ' + esc(r.commit) + ' ("' + esc(r.message) + '").<br>' +
+       'Live in about a minute: <a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.url) + '</a><br>' +
+       'It is selected below: write its first article.' + log + '</div>';
+}
+
 // ---------------------------------------------------------------- preview and publish
 function show(kind, text, html) {
   $('result').innerHTML = '<div class="box ' + kind + '">' + (html || esc(text)) + '</div>';
@@ -961,14 +1097,21 @@ async function publish() {
 // ---------------------------------------------------------------- start
 async function init() {
   await refreshState();
-  $('section').innerHTML = state.sections.map(s => '<option value="' + esc(s.slug) + '">' + esc(s.title) + '</option>').join('');
+  fillSections();
   startNew();
   document.querySelectorAll('input, select, textarea').forEach(el => {
-    if (el.type === 'file' || el.id === 'filter') return;
+    if (el.type === 'file' || el.id === 'filter' || el.id === 'section' || el.closest('#new-section')) return;
     el.addEventListener('input', changed); el.addEventListener('change', changed);
   });
   document.querySelectorAll('input[name=type]').forEach(r => r.addEventListener('change', () => { layout(); fillLists(); }));
-  $('section').addEventListener('change', fillLists);
+  $('section').addEventListener('change', () => {
+    if ($('section').value === '__new__') { openNewSection(); return; }
+    fillLists(); changed();
+  });
+  $('ns-name').addEventListener('input', nsUpdate);
+  $('ns-folder').addEventListener('input', () => { nsFolderTouched = $('ns-folder').value.trim() !== ''; nsUpdate(); });
+  $('ns-create').onclick = nsCreate;
+  $('ns-cancel').onclick = () => closeNewSection();
   $('tab-new').onclick = () => { if (mode === 'edit') startNew(); else showTab('new'); };
   $('tab-edit').onclick = () => { showTab('edit'); loadPages(); };
   $('filter').oninput = loadPages;

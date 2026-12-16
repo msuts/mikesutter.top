@@ -52,8 +52,15 @@ Example:
 The page becomes parks/trips/250614.Hersheypark.html. Replace WRITE HERE
 with the report (see the notes at the top of _build.py for the format).
 
-For other scripts: plan_new() and plan_edit() work out every file change
-without writing anything, and apply() writes them.
+A new section (its page, listed on the homepage):
+    python _new.py --new-section "<Name>" <folder> ["<homepage description>"]
+                   [--intro "text"]
+If the homepage has a plain entry with that name (no link yet), it becomes
+the link and keeps its description. Then add articles with
+python _new.py <folder> "<Title>".
+
+For other scripts: plan_new(), plan_edit() and plan_section() work out every
+file change without writing anything, and apply() writes them.
 """
 
 import argparse
@@ -416,6 +423,120 @@ def plan_new(kind, name, dates=(), *, use_and=False, slug=None, list_name=None,
     return plan
 
 
+SECTION_LIST = 'Articles'
+# Folder names a section cannot have: used by other files, or by _new.py
+# itself ("trip" is the trip report command).
+RESERVED = {'css', 'tests', 'trip', 'trips', 'content', 'drafts', 'site', 'index',
+            'cname', 'license', 'readme', 'github'}
+
+
+def homepage_entries(lines=None):
+    """[(line index, name, target, note)] of the homepage's ## Pages list,
+    without the "-" spacer lines."""
+    lines = read_lines(os.path.join(CONTENT, 'index.txt')) if lines is None else lines
+    found = lists(lines).get('Pages', (0, []))[1]
+    out = []
+    for i in found:
+        if lines[i].strip() == '-':
+            continue
+        parts = entry_parts(lines[i]) + ['', '']
+        out.append((i, parts[0], parts[1], parts[2]))
+    return out
+
+
+def plain_entry(name, lines=None):
+    """The homepage entry with this name and no link yet, as
+    (line index, name, note), or None. Names match ignoring case and spaces."""
+    key = ' '.join((name or '').split()).casefold()
+    for i, n, target, note in homepage_entries(lines):
+        if not target and ' '.join(n.split()).casefold() == key:
+            return i, n, note
+    return None
+
+
+def folder_from(name):
+    """The folder name the form suggests: the name before any "&"
+    ('Music & Vinyl' -> 'music', 'Board Games' -> 'board-games')."""
+    return slugify(name.split('&')[0]) or slugify(name)
+
+
+def plan_section(name, folder, description=None, intro=''):
+    """Work out a new section: _content/<folder>.txt with an empty
+    "## Articles" list, and its homepage entry. When the homepage already
+    has a plain (unlinked) entry with this name, that entry gets the link
+    and keeps its text; otherwise a line is added after the last section.
+    The page's meta description is the homepage description. `intro` is
+    optional: one paragraph per line, none if empty."""
+    name = clean_line(name, 'name')
+    folder = clean_line(folder, 'folder name')
+    description = clean_line(description, 'description')
+    if not name or '|' in name:
+        raise Refused('the name must be filled in and cannot contain "|"')
+    if '|' in description:
+        raise Refused('the description cannot contain "|"')
+    if not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', folder or ''):
+        raise Refused('the folder name must be lowercase letters and digits, with '
+                      f'hyphens between words, like {folder_from(name) or "music"}')
+    if folder in RESERVED:
+        raise Refused(f'"{folder}" is used for something else; choose another folder name')
+    if folder in _build.section_slugs() or os.path.exists(os.path.join(CONTENT, folder)):
+        raise Refused(f'there is already a section in the folder "{folder}"')
+    tracked = os.path.join(ROOT, folder)
+    if os.path.exists(tracked) and not os.path.isdir(tracked):
+        raise Refused(f'"{folder}" is the name of a file of the site; choose another')
+
+    index_path = os.path.join(CONTENT, 'index.txt')
+    index_lines = read_lines(index_path)
+    if 'Pages' not in lists(index_lines):
+        raise Refused('_content/index.txt has no "## Pages" list')
+    entries = homepage_entries(index_lines)
+    for _, n, target, _ in entries:
+        if target == folder:
+            raise Refused(f'the homepage already links "{n}" to the folder "{folder}"')
+    existing = plain_entry(name, index_lines)
+    if existing:
+        i, name, note = existing
+        if description and description != note:
+            raise Refused('this section links the existing homepage entry, which keeps '
+                          f'its description ("{note}"); leave the description as it is')
+        description = note
+        index_lines[i] = f'{name} | {folder} | {note}' if note else f'{name} | {folder}'
+    else:
+        for _, n, target, _ in entries:
+            if ' '.join(n.split()).casefold() == ' '.join(name.split()).casefold():
+                raise Refused(f'the homepage already has an entry called "{n}"')
+        if not description:
+            raise Refused('the homepage description must be filled in')
+        line = f'{name} | {folder} | {description}'
+        # After the last section or plain entry: above the "-" spacer and the
+        # outside links (MusiChords).
+        local = [i for i, _, target, _ in entries if '://' not in target]
+        at = (local[-1] + 1) if local else lists(index_lines)['Pages'][0] + 1
+        index_lines.insert(at, line)
+
+    intro_lines = [l.strip() for l in (intro or '').splitlines() if l.strip()]
+    for l in intro_lines:
+        if l.startswith('#'):
+            raise Refused('an intro line cannot start with "#"')
+
+    plan = Plan()
+    plan.kind = 'section'
+    plan.section = folder
+    plan.title = name
+    plan.list_name = SECTION_LIST
+    plan.source = os.path.join(CONTENT, folder + '.txt')
+    plan.page = os.path.join(ROOT, folder, f'{folder}_index.html')
+    plan.entry = next(l for l in index_lines if entry_parts(l)[:2] == [name, folder])
+    text = f'title: {name}\ndescription: {description}\n\n'
+    if intro_lines:
+        text += '\n'.join(intro_lines) + '\n\n'
+    text += f'## {SECTION_LIST}\n'
+    plan.files[plan.source] = text
+    plan.created.append(plan.source)
+    plan.files[index_path] = text_of(index_lines)
+    return plan
+
+
 def find_listing(source):
     """(section slug, section path, line index, list name) of the list line
     that links to this content file's page."""
@@ -507,7 +628,24 @@ def main(argv):
     p.add_argument('--update', metavar='TEXT', help='Latest Updates text')
     p.add_argument('--no-update', action='store_true', help='no Latest Updates line')
     p.add_argument('--no-open', action='store_true', help="don't open the editor")
+    p.add_argument('--new-section', action='store_true',
+                   help='make a section: _new.py --new-section "Name" folder ["description"]')
+    p.add_argument('--intro', help='new section: intro text (optional)')
     args = p.parse_args(argv)
+
+    if args.new_section:
+        if len(args.dates) > 1:
+            p.error('--new-section takes a name, a folder and a description')
+        try:
+            plan = plan_section(args.kind, args.name, args.dates[0] if args.dates else None,
+                                args.intro or '')
+        except Refused as e:
+            print(f'ERROR  {e}', file=sys.stderr)
+            return 2
+        apply(plan)
+        print(f'Created  {rel(plan.source)}  (becomes {rel(plan.page)})')
+        print(f'Homepage {plan.entry}')
+        return _build.main([])
 
     try:
         plan = plan_new(args.kind, args.name, args.dates, use_and=args.use_and,
