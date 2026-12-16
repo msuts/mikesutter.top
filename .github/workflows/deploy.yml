@@ -29,10 +29,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The same Python and Markdown versions New Post.bat installs locally,
+      # so the live site matches the preview.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install requirements
+        run: python -m pip install -r requirements.txt
+
       - name: Build site
         run: |
           status=0
-          python3 _build.py --site _site > build.log 2>&1 || status=$?
+          python _build.py --site _site > build.log 2>&1 || status=$?
           cat build.log
           sed -n 's/^BROKEN  \(.*\)/::error title=Broken link::\1/p' build.log
           sed -n 's/^ERROR  \(.*\)/::error title=Build error::\1/p' build.log

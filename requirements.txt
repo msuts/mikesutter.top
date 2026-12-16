@@ -1,0 +1,3 @@
+# Used by _build.py for pages written in Markdown (.md in _content/).
+# The deploy workflow and New Post.bat both install exactly this version.
+markdown==3.10.3
