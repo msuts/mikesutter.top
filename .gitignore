@@ -2,3 +2,14 @@
 *.html
 /_site/
 __pycache__/
+
+# Every top-level folder is generated (the section folders: parks/,
+# thoughts/, videogames/ and any new one) except the ones listed here.
+# Pictures and other files for a section go in _content/<section>/.
+/*/
+!/_content/
+!/css/
+!/.github/
+
+# Drafts the form (_form.py) saves while you write.
+/_drafts/

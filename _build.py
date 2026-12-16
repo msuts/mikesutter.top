@@ -1,27 +1,29 @@
-"""Build the site's HTML pages from the plain-text files in _content/.
+"""Build the site's HTML pages from the files in _content/.
 
-    python _build.py              write every page, so you can preview the
-                                  site by opening index.html in a browser
+    python _build.py              write every page (and copy the pictures),
+                                  so you can preview the site by opening
+                                  index.html in a browser
     python _build.py --check      report problems only; write nothing
     python _build.py --site DIR   write the pages, then copy the public site
                                   into DIR (what the deploy workflow does)
 
-Every .html file is generated and none is committed to git (see
-.gitignore): GitHub Actions builds them on every push. Never edit an .html
-file: the next build overwrites it.
+Every .html file and every section folder (parks/, thoughts/, ...) is
+generated and none is committed to git (see .gitignore): GitHub Actions
+builds them on every push. Never edit anything in those folders: the next
+build overwrites it.
 
 THE PUBLIC SITE
 ---------------
 --site copies exactly these into DIR: index.html, CNAME, LICENSE, the css/
-folder, every generated page, and any other file inside a section folder
-that is not .html (parks/styles.css, or pictures you add later). Nothing
-else is published: not the scripts, _content/, README.md or .github/.
+folder, every generated page, and every other file under _content/<section>/
+that is not .txt or .md (pictures, parks/styles.css), at the same path
+without the "_content/". Nothing else is published: not the scripts,
+_content/ itself, _drafts/, README.md or .github/.
 
 CONTENT FORMAT
 --------------
 Every file starts with "key: value" header lines, then one blank line, then
-the body. Text is used as HTML, so <b>, <em>, <a href="..."> work. A bare &
-is turned into &amp; for you, so pasted URLs need no fixing.
+the body.
 
 _content/index.txt becomes index.html
 
@@ -56,8 +58,8 @@ _content/<section>.txt becomes <section>/<section>_index.html
   file relative to the section folder. The link is bold unless the link
   text has its own <b>.
 
-_content/<section>/<path>.txt becomes <section>/<path>.html (an article
-or a trip report)
+_content/<section>/<path>.txt or .md becomes <section>/<path>.html (an
+article or a trip report)
 
     title: Knoebels Trip Report - June 2, 2023    tab, after "Mike Sutter's
                                                   Website - "
@@ -65,21 +67,32 @@ or a trip report)
                                                   (default: title)
     description: Trip report for Knoebels, June 2023.
 
-    Then the text, in blocks separated by blank lines:
-      - a block whose lines all start with "- " is a bulleted list
-      - a block whose lines all start with "1. ", "2. "... is a numbered list
-      - a block that starts with an HTML block tag (<ul>, <div>, <h2>,
-        <img>, <blockquote>...) is copied as it is
-      - any other block is a paragraph
+  A .md file's text is Markdown (the version in requirements.txt). The title
+  is the page's only <h1>, so "# Heading" becomes <h2>, "## " <h3>, and so on.
+  Pictures go in a folder named after the page, next to it:
+  _content/parks/trips/250614.Hersheypark/photo.jpg is published as
+  parks/trips/250614.Hersheypark/photo.jpg, and the page shows it with
+  ![Alt text](250614.Hersheypark/photo.jpg).
+
+  A .txt file's text is used as HTML (so <b>, <em>, <a href="..."> work, and
+  a bare & is turned into &amp; for you), in blocks separated by blank lines:
+    - a block whose lines all start with "- " is a bulleted list
+    - a block whose lines all start with "1. ", "2. "... is a numbered list
+    - a block that starts with an HTML block tag (<ul>, <div>, <h2>, <img>,
+      <blockquote>...) is copied as it is
+    - any other block is a paragraph
 
   The page ends with "Back to <section> Page" and "Home Page" links.
 
 CHECKS
 ------
 Problems that stop the build (exit status 1; --site publishes nothing):
-  BROKEN    a link to a page or file that does not exist
+  BROKEN    a link or picture that points to a page or file that does not exist
   UNLISTED  an article that no section list links to
   ERROR     a content file that cannot be read (exit status 2)
+Warnings only:
+  WARN      a picture over 500 KB, or a Markdown version that differs from
+            requirements.txt
 """
 
 import html
@@ -95,6 +108,8 @@ SITE_NAME = "Mike Sutter's Website"
 SITE_ROOT_FILES = ['index.html', 'CNAME', 'LICENSE']
 SITE_DIRS = ['css']
 REQUIRED = ['index.html', 'CNAME', 'css/main.css']
+ARTICLE_EXTS = ('.txt', '.md')
+BIG_PICTURE = 500 * 1024
 
 INDEX_KEYS = {'title', 'heading', 'description'}
 INDEX_SECTIONS = ['Welcome', 'Latest Updates', 'Pages', 'Links']
@@ -110,6 +125,8 @@ BLOCK_TAG = re.compile(r'<(ul|ol|li|div|p|h[1-6]|blockquote|table|hr|img|figure|
 LIST_UL = re.compile(r'- ')
 LIST_OL = re.compile(r'\d+\. ')
 BARE_AMP = re.compile(r'&(?!#?[a-zA-Z0-9]+;)')
+MARKDOWN_EXTENSIONS = ['fenced_code', 'sane_lists', 'toc']
+MARKDOWN_CONFIG = {'toc': {'baselevel': 2}}
 
 
 class ContentError(Exception):
@@ -118,11 +135,9 @@ class ContentError(Exception):
 
 # ---------------------------------------------------------------- parsing
 
-def read_file(path, allowed_keys):
+def parse(name, text, allowed_keys):
     """Return (header dict, [(line number, line)] of the body)."""
-    name = rel(path)
-    with open(path, encoding='utf-8-sig') as f:
-        lines = [line.rstrip() for line in f.read().splitlines()]
+    lines = [line.rstrip() for line in text.lstrip('﻿').splitlines()]
     header = {}
     i = 0
     while i < len(lines) and lines[i].strip():
@@ -134,7 +149,7 @@ def read_file(path, allowed_keys):
         header[key] = value.strip()
         i += 1
     for key in ('title', 'description'):
-        if key not in header:
+        if not header.get(key):
             raise ContentError(f'{name}: missing "{key}:" line')
     return header, list(enumerate(lines[i:], start=i + 1))
 
@@ -180,7 +195,8 @@ def blocks(body):
     return out
 
 
-def render_body(name, body):
+def render_text(name, body):
+    """The .txt format: text is HTML, blank lines separate blocks."""
     out = []
     for n, lines in blocks(body):
         stripped = [l.strip() for l in lines]
@@ -200,6 +216,50 @@ def render_body(name, body):
     return amp('\n'.join(out) + '\n') if out else ''
 
 
+_markdown = None
+
+
+def markdown_module():
+    """Import the markdown package only when a .md page needs it, so a site
+    of .txt pages still builds with the standard library alone."""
+    global _markdown
+    if _markdown is None:
+        try:
+            import markdown
+        except ImportError:
+            raise ContentError(
+                'pages written in Markdown need the markdown package. Run '
+                '"New Post.bat" once, or: python -m pip install --user -r requirements.txt')
+        _markdown = markdown
+    return _markdown
+
+
+def markdown_version_warning():
+    """A WARN line if the installed markdown differs from requirements.txt."""
+    if _markdown is None:
+        return None
+    try:
+        with open(os.path.join(ROOT, 'requirements.txt'), encoding='utf-8') as f:
+            want = re.search(r'^markdown==(\S+)', f.read(), re.M | re.I)
+    except OSError:
+        return None
+    have = getattr(_markdown, '__version__', '?')
+    if want and want.group(1) != have:
+        return (f'WARN  markdown {have} is installed but requirements.txt asks for '
+                f'{want.group(1)}: the live site may render differently. Run '
+                '"New Post.bat" or: python -m pip install --user -r requirements.txt')
+    return None
+
+
+def render_markdown(body):
+    markdown = markdown_module()
+    text = '\n'.join(line for _, line in body).strip('\n')
+    if not text:
+        return ''
+    return markdown.markdown(text, extensions=MARKDOWN_EXTENSIONS,
+                             extension_configs=MARKDOWN_CONFIG) + '\n'
+
+
 def amp(text):
     return BARE_AMP.sub('&amp;', text)
 
@@ -216,6 +276,43 @@ def href_from(page, target):
     """Relative link from output file `page` to output file `target`."""
     link = os.path.relpath(target, os.path.dirname(page)).replace(os.sep, '/')
     return link if link.startswith('../') else './' + link
+
+
+def output_path(source):
+    """_content/parks/trips/x.md -> parks/trips/x.html (absolute paths)."""
+    base, ext = os.path.splitext(os.path.relpath(source, CONTENT))
+    if ext in ARTICLE_EXTS:
+        return os.path.normpath(os.path.join(ROOT, base + '.html'))
+    return os.path.normpath(os.path.join(ROOT, base + ext))
+
+
+def article_sources(slug, overrides=None):
+    """Every article source of a section: on disk, plus new ones in overrides."""
+    overrides = overrides or {}
+    folder = os.path.join(CONTENT, slug)
+    found = set()
+    for dirpath, dirnames, files in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if not d.startswith(('_', '.'))]
+        for f in files:
+            if f.endswith(ARTICLE_EXTS) and not f.startswith(('_', '.')):
+                found.add(os.path.normpath(os.path.join(dirpath, f)))
+    for path in overrides:
+        if path.startswith(folder + os.sep) and path.endswith(ARTICLE_EXTS):
+            found.add(os.path.normpath(path))
+    return sorted(p for p in found if overrides.get(p, '') is not None)
+
+
+def section_assets(slug):
+    """{output path: source path} for the non-article files of a section."""
+    found = {}
+    folder = os.path.join(CONTENT, slug)
+    for dirpath, dirnames, files in os.walk(folder):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(('_', '.')))
+        for f in sorted(files):
+            if not f.endswith(ARTICLE_EXTS) and not f.startswith(('_', '.')):
+                src = os.path.join(dirpath, f)
+                found[output_path(src)] = src
+    return found
 
 
 # ---------------------------------------------------------------- templates
@@ -257,11 +354,30 @@ def list_item(text, href, note):
 # ---------------------------------------------------------------- pages
 
 class Site:
-    def __init__(self):
+    """One build. `overrides` maps an absolute source path to the text to use
+    instead of the file (None: as if deleted), so the form can preview and
+    check unsaved text; `extra_assets` maps output paths to picture files
+    that are not in _content/ yet (the form's drafts)."""
+
+    def __init__(self, overrides=None, extra_assets=None):
+        self.overrides = {os.path.normpath(k): v for k, v in (overrides or {}).items()}
         self.pages = {}      # output path -> html
+        self.assets = {}     # output path -> source file to copy
+        self.extra_assets = {os.path.normpath(k): v for k, v in (extra_assets or {}).items()}
         self.problems = []
+        self.warnings = []
         self.links = []      # (source name, line, page path, href)
         self.listed = set()  # output paths that a section list links to
+        self.articles = []   # output paths of articles
+
+    def read(self, path):
+        path = os.path.normpath(path)
+        if path in self.overrides:
+            if self.overrides[path] is None:
+                raise ContentError(f'{rel(path)} does not exist')
+            return self.overrides[path]
+        with open(path, encoding='utf-8-sig') as f:
+            return f.read()
 
     def link(self, name, n, page, href):
         self.links.append((name, n, page, href))
@@ -272,7 +388,7 @@ class Site:
         path = os.path.join(CONTENT, 'index.txt')
         name = rel(path)
         page = os.path.join(ROOT, 'index.html')
-        header, body = read_file(path, INDEX_KEYS)
+        header, body = parse(name, self.read(path), INDEX_KEYS)
         found = {}
         for heading, items in sections_of(body):
             if heading not in INDEX_SECTIONS:
@@ -282,6 +398,9 @@ class Site:
 
         welcome = ''.join(f'            <p>{amp(l)}</p>\n' for _, l in found.get('Welcome', []))
         updates = page_list(l for _, l in found.get('Latest Updates', []))
+        for n, line in found.get('Latest Updates', []):
+            for m in re.finditer(r'<a\s[^>]*href="([^"]*)"', line):
+                self.link(name, n, page, html.unescape(m.group(1)))
         pages = []
         for n, line in found.get('Pages', []):
             if line == '-':
@@ -338,7 +457,7 @@ class Site:
         name = rel(path)
         folder = os.path.join(ROOT, slug)
         page = os.path.join(folder, f'{slug}_index.html')
-        header, body = read_file(path, SECTION_KEYS)
+        header, body = parse(name, self.read(path), SECTION_KEYS)
         parts = sections_of(body)
 
         blurb = ''
@@ -381,15 +500,16 @@ class Site:
 
     def article(self, path, slug, section_header):
         name = rel(path)
-        relpath = os.path.relpath(path, os.path.join(CONTENT, slug))[:-4] + '.html'
-        page = os.path.normpath(os.path.join(ROOT, slug, relpath))
-        header, body = read_file(path, ARTICLE_KEYS)
-        text = render_body(name, body)
-        for m in re.finditer(r'<a\s[^>]*href="([^"]*)"', text):
-            n = next((n for n, l in body if m.group(1) in l), 0)
-            self.link(name, n, page, html.unescape(m.group(1)))
-        for m in re.finditer(r'<img\s[^>]*src="([^"]*)"', text):
-            self.link(name, 0, page, html.unescape(m.group(1)))
+        page = output_path(path)
+        if page in self.pages:
+            raise ContentError(f'{name}: another file already makes {rel(page)} '
+                               '(a .txt and a .md with the same name?)')
+        header, body = parse(name, self.read(path), ARTICLE_KEYS)
+        text = render_markdown(body) if path.endswith('.md') else render_text(name, body)
+        for m in re.finditer(r'<(a|img)\s[^>]*(?:href|src)="([^"]*)"', text):
+            found = html.unescape(m.group(2))
+            n = next((n for n, l in body if m.group(2) in l or found in l), 0)
+            self.link(name, n, page, found)
 
         back = section_header.get('short', section_header['title'])
         index = os.path.join(ROOT, slug, f'{slug}_index.html')
@@ -407,35 +527,38 @@ class Site:
             '</body>\n'
             '</html>\n'
         )
+        self.articles.append(page)
         return page
 
     # ------------------------------------------------------------ checks
 
-    def check(self, articles):
+    def check(self):
         for name, n, page, href in self.links:
             target = href.split('#')[0].split('?')[0]
-            if (not target or '://' in target or target.startswith(('/', 'mailto:'))):
+            if (not target or '://' in target or target.startswith(('/', 'mailto:', 'data:'))):
                 continue
             out = os.path.normpath(os.path.join(os.path.dirname(page), target))
-            if out not in self.pages and not is_static(out):
+            if out not in self.pages and out not in self.assets and not is_static(out):
                 where = f'{name}:{n}' if n else name
                 self.problems.append(f'BROKEN  {where}: "{href}" does not exist')
-        for page in articles:
+        for page in self.articles:
             if page not in self.listed:
                 self.problems.append(f'UNLISTED  {rel(page)} is not in any section list')
+        for out, src in sorted(self.assets.items()):
+            if os.path.getsize(src) > BIG_PICTURE:
+                self.warnings.append(f'WARN  {rel(out)} is {os.path.getsize(src) // 1024} KB '
+                                     '(over 500 KB): it will load slowly')
+        version = markdown_version_warning()
+        if version:
+            self.warnings.append(version)
 
 
 def is_static(path):
-    """True for a file that --site publishes as it is."""
+    """True for a file outside _content/ that --site publishes as it is."""
     if not os.path.isfile(path):
         return False
     name = rel(path)
-    first = name.split('/')[0]
-    if name in SITE_ROOT_FILES or first in SITE_DIRS:
-        return True
-    return (os.path.isfile(os.path.join(CONTENT, first + '.txt'))
-            and not name.endswith('.html')
-            and not any(p.startswith(('_', '.')) for p in name.split('/')))
+    return name in SITE_ROOT_FILES or name.split('/')[0] in SITE_DIRS
 
 
 def section_slugs():
@@ -443,54 +566,53 @@ def section_slugs():
                   if f.endswith('.txt') and f != 'index.txt')
 
 
-def build():
-    """Return ({output path: html}, [problems])."""
-    site = Site()
+def build(overrides=None, extra_assets=None):
+    """Build every page in memory and check the result; returns the Site,
+    with .pages, .assets, .problems and .warnings."""
+    site = Site(overrides, extra_assets)
     slugs = section_slugs()
-    articles = []
     for slug in slugs:
         header = site.section(slug)
-        folder = os.path.join(CONTENT, slug)
-        for dirpath, dirnames, files in os.walk(folder):
-            dirnames.sort()
-            for f in sorted(files):
-                if f.endswith('.txt'):
-                    articles.append(site.article(os.path.join(dirpath, f), slug, header))
+        site.assets.update(section_assets(slug))
+        for path in article_sources(slug, site.overrides):
+            site.article(path, slug, header)
+    site.assets.update(site.extra_assets)
     site.index(slugs)
-    site.check(articles)
-    return site.pages, site.problems
+    site.check()
+    return site
 
 
 # ---------------------------------------------------------------- output
 
 def static_files():
-    """Paths (relative to ROOT) of the files --site publishes as they are."""
+    """Paths (relative to ROOT) of the files outside _content/ that --site
+    publishes as they are."""
     found = [f for f in SITE_ROOT_FILES if f != 'index.html'
              and os.path.isfile(os.path.join(ROOT, f))]
-    tops = SITE_DIRS + section_slugs()
-    for top in tops:
+    for top in SITE_DIRS:
         for dirpath, dirnames, files in os.walk(os.path.join(ROOT, top)):
             dirnames[:] = sorted(d for d in dirnames if not d.startswith(('_', '.')))
             for f in sorted(files):
-                path = os.path.join(dirpath, f)
-                if is_static(path):
-                    found.append(rel(path))
+                if not f.startswith(('_', '.')):
+                    found.append(rel(os.path.join(dirpath, f)))
     return found
 
 
-def assemble_site(out, pages):
+def assemble_site(out, site):
     out = os.path.abspath(out)
     if os.path.exists(out) and os.listdir(out):
         raise ContentError(f'{out} already exists and is not empty; remove it first')
-    copied = static_files() + [rel(p) for p in pages]
-    for name in copied:
+    copies = [(os.path.join(ROOT, *n.split('/')), n) for n in static_files()]
+    copies += [(p, rel(p)) for p in site.pages]
+    copies += [(src, rel(o)) for o, src in site.assets.items()]
+    for src, name in copies:
         dest = os.path.join(out, *name.split('/'))
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copy2(os.path.join(ROOT, *name.split('/')), dest)
+        shutil.copy2(src, dest)
 
     # Check the result, so a mistake fails the deploy instead of the site.
     errors = []
-    for name in REQUIRED + [rel(p) for p in pages]:
+    for name in REQUIRED + [rel(p) for p in site.pages] + [rel(o) for o in site.assets]:
         if not os.path.isfile(os.path.join(out, *name.split('/'))):
             errors.append(f'{name} is missing from the site')
     for dirpath, dirnames, files in os.walk(out):
@@ -500,12 +622,15 @@ def assemble_site(out, pages):
                               'should not be published')
     if errors:
         raise ContentError('site check failed:\n  ' + '\n  '.join(errors))
-    print(f'Site: {len(copied)} files ({len(pages)} pages) in {out}')
+    print(f'Site: {len(copies)} files ({len(site.pages)} pages, '
+          f'{len(site.assets)} other files from _content/) in {out}')
 
 
-def write_pages(pages):
+def write_pages(site):
+    """Write the pages and copy the _content/ files into the working tree (all
+    git-ignored), so the site can be previewed by opening index.html."""
     written = 0
-    for path, text in pages.items():
+    for path, text in site.pages.items():
         old = None
         if os.path.exists(path):
             with open(path, encoding='utf-8', errors='replace') as f:
@@ -515,41 +640,48 @@ def write_pages(pages):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(text)
+    for out, src in site.assets.items():
+        if src in site.extra_assets.values():
+            continue  # a draft picture: not part of the site yet
+        if (not os.path.exists(out) or os.path.getsize(out) != os.path.getsize(src)
+                or os.path.getmtime(out) < os.path.getmtime(src)):
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            shutil.copy2(src, out)
     return written
 
 
 def main(argv):
     check = '--check' in argv
-    site = None
+    out = None
     if '--site' in argv:
         i = argv.index('--site')
         if i + 1 >= len(argv):
             print('ERROR  --site needs a folder name', file=sys.stderr)
             return 2
-        site = argv[i + 1]
+        out = argv[i + 1]
     try:
-        pages, problems = build()
+        site = build()
     except ContentError as e:
         print(f'ERROR  {e}', file=sys.stderr)
         return 2
 
-    for p in problems:
+    for p in site.warnings + site.problems:
         print(p)
-    if problems:
+    if site.problems:
         print('Build stopped: fix the lines above.', file=sys.stderr)
         if not check:
-            write_pages(pages)
+            write_pages(site)
         return 1
     if check:
-        print(f'No problems found in {len(pages)} pages.')
+        print(f'No problems found in {len(site.pages)} pages.')
         return 0
 
-    written = write_pages(pages)
-    print(f'Wrote {written} of {len(pages)} pages.' if written else
-          f'All {len(pages)} pages already up to date.')
-    if site:
+    written = write_pages(site)
+    print(f'Wrote {written} of {len(site.pages)} pages.' if written else
+          f'All {len(site.pages)} pages already up to date.')
+    if out:
         try:
-            assemble_site(site, pages)
+            assemble_site(out, site)
         except ContentError as e:
             print(f'ERROR  {e}', file=sys.stderr)
             return 3

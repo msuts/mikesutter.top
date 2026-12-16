@@ -63,3 +63,35 @@ h1 {
     flex-wrap: wrap; /* Wrap columns to the next line if they don't fit */
     justify-content: space-between; /* Distribute space between columns */
 }
+
+/* Pictures, quotes and code in pages written in Markdown. No page written
+   before 2026-12 uses these elements, so they look exactly as before. */
+#container img {
+    max-width: 100%; /* never wider than the 800px column */
+    height: auto;
+}
+
+blockquote {
+    margin: 1em 0;
+    padding: 0 1em;
+    border-left: 3px solid #555;
+    color: #cccccc;
+}
+
+code {
+    background-color: #2a2a2a;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-family: Consolas, "Courier New", monospace;
+}
+
+pre {
+    background-color: #2a2a2a;
+    padding: 10px;
+    border-radius: 3px;
+    overflow-x: auto;
+}
+
+pre code {
+    padding: 0;
+}
