@@ -1,0 +1,57 @@
+# Builds the site from _content/ and deploys it to GitHub Pages on every
+# push to main. The generated HTML is never committed.
+#
+# If _build.py reports a BROKEN link, an UNLISTED article or a content
+# error, or the assembled site is missing a file it should have, the build
+# job fails and nothing is deployed: the live site stays as it was.
+#
+# Requires Settings > Pages > Build and deployment > Source: "GitHub Actions".
+
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site
+        run: |
+          status=0
+          python3 _build.py --site _site > build.log 2>&1 || status=$?
+          cat build.log
+          sed -n 's/^BROKEN  \(.*\)/::error title=Broken link::\1/p' build.log
+          sed -n 's/^ERROR  \(.*\)/::error title=Build error::\1/p' build.log
+          sed -n 's/^UNLISTED  \(.*\)/::error title=Unlisted page::\1/p' build.log
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Not deployed::_build.py exited with status $status. The live site was not changed; fix the problems above and push again."
+            exit "$status"
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,36 @@
+title: Roller Coasters & Amusement Parks
+short: Parks
+description: Trip reports, coaster thoughts, and other amusement park musings.
+
+Here you'll find my writings on amusement parks and coasters.
+Newest posts are at the top.
+
+## Trip Reports
+Hersheypark | trips/240720.Hersheypark.html | 7/19 thru 7/21/2024
+Six Flags America | trips/240719.SixFlagsAmerica.html | 7/19/2024
+Kings Dominion | trips/240717.KingsDominion.html | 7/17 and 7/18/2024
+Busch Gardens Williamsburg | trips/240714.BuschGardensWilliamsburg.html | 7/14 and 7/16/2024
+Carowinds | trips/240712.Carowinds.html | 7/12 and 7/13/2024
+Six Flags Great Escape | trips/240622.SixFlagsGreatEscape.html | 6/22/2024
+Hersheypark | trips/240603.Hersheypark.html | 6/3 and 6/4/2024
+Six Flags New England | trips/240526.SixFlagsNewEngland.html | 5/26/2024
+Lake Compounce | trips/240525.LakeCompounce.html | 5/25/2024
+Six Flags Great Adventure | trips/240316.SixFlagsGreatAdventure.html | 3/16/2024
+Six Flags Great Adventure | trips/231001.SixFlagsGreatAdventure.html | 10/1/2023
+Hersheypark | trips/230916.Hersheypark.html | 9/16 and 9/17/2023
+Dorney Park | trips/230611.Dorney.html | 6/11/2023
+Hersheypark | trips/230610.Hersheypark.html | 6/10/2023
+Kennywood | trips/230609.Kennywood.html | 6/9/2023
+Kings Island | trips/230607.KingsIsland.html | 6/7/2023 and 6/8/2023
+Cedar Point | trips/230604.CedarPoint.html | 6/4 and 6/5/2023
+Waldameer | trips/230603.Waldameer.html | 6/3/2023
+Knoebels | trips/230602.Knoebels.html | 6/2/2023
+Six Flags Great Adventure | trips/221217.SixFlagsGreatAdventure.html | 12/17/2022
+Six Flags New England | trips/221009.SixFlagsNewEngland.html | 10/9 and 10/10/2022
+Lake Compounce | trips/221008.LakeCompounce.html | 10/8/2022
+Hersheypark | trips/220903.Hersheypark.html | 9/3 thru 9/5/2022
+Walt Disney World | trips/211104.DisneyWorld.html | 11/8 thru 11/14/2021
+
+## Thoughts
+<b>Six Flags Great Adventure</b> is having a disastrous start to their 2024 season. | writings/2024SFGAdv.html | 4/29/2024
+2023 Coaster Year in Review | writings/2023yearinreview.html
