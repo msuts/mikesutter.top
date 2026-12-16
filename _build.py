@@ -91,8 +91,9 @@ Problems that stop the build (exit status 1; --site publishes nothing):
   UNLISTED  an article that no section list links to
   ERROR     a content file that cannot be read (exit status 2)
 Warnings only:
-  WARN      a picture over 500 KB, or a Markdown version that differs from
-            requirements.txt
+  WARN      a picture over 500 KB, a JPEG or PNG that still has hidden data
+            (EXIF location, camera...; see _pictures.py), or a Markdown
+            version that differs from requirements.txt
 """
 
 import html
@@ -544,10 +545,19 @@ class Site:
         for page in self.articles:
             if page not in self.listed:
                 self.problems.append(f'UNLISTED  {rel(page)} is not in any section list')
+        import _pictures
         for out, src in sorted(self.assets.items()):
             if os.path.getsize(src) > BIG_PICTURE:
                 self.warnings.append(f'WARN  {rel(out)} is {os.path.getsize(src) // 1024} KB '
                                      '(over 500 KB): it will load slowly')
+            if os.path.splitext(src)[1].lower() in ('.jpg', '.jpeg', '.png'):
+                with open(src, 'rb') as f:
+                    found = _pictures.metadata(f.read())
+                if found:
+                    self.warnings.append(
+                        f'WARN  {rel(out)} has hidden data ({", ".join(found)}), which can '
+                        'include where and with what it was taken: add pictures with the '
+                        'form, which removes it')
         version = markdown_version_warning()
         if version:
             self.warnings.append(version)

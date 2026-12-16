@@ -19,6 +19,11 @@ The form does what _new.py and _publish.py do, with the same code:
 Drafts are saved as you type to _drafts/ (git-ignored): one per new post,
 one per page you edit. The form offers to restore them the next time.
 
+Every picture is re-encoded in the browser before it is uploaded (rotated
+upright first), which removes all its metadata: EXIF with GPS location and
+camera details, XMP, IPTC and comments. The server accepts only the JPEG or
+PNG that results, and strips metadata again in case (see _pictures.py).
+
 Pictures you add go to the draft first. On Publish they are copied to a
 folder named after the page, next to it in _content/ (see _build.py), and
 only the ones the text still uses are published.
@@ -53,6 +58,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, ROOT)
 import _build    # noqa: E402
 import _new      # noqa: E402
+import _pictures  # noqa: E402
 import _publish  # noqa: E402
 
 TOKEN = secrets.token_urlsafe(24)
@@ -302,10 +308,14 @@ def act_upload(query, data):
     draft = read_draft(key)
     if draft is None:
         raise Problem('save the draft before adding pictures')
-    name, ext = os.path.splitext(os.path.basename(query.get('name', ['picture'])[0]))
-    ext = ext.lower()
-    if ext not in PICTURE_TYPES:
-        raise Problem(f'pictures must be {", ".join(sorted(PICTURE_TYPES))}')
+    name = os.path.splitext(os.path.basename(query.get('name', ['picture'])[0]))[0]
+    # The page re-encoded the picture already; this is the backstop: only
+    # JPEG or PNG (by content, not by name), with any metadata removed.
+    try:
+        data = _pictures.strip(data)
+    except ValueError as e:
+        raise Problem(str(e))
+    ext = '.jpg' if _pictures.kind(data) == 'jpeg' else '.png'
     form = draft['form']
     try:
         plan = plan_from(form)
@@ -841,36 +851,56 @@ async function loadTextFile(file) {
   }
   $('text').value = text; changed();
 }
-async function resize(file) {
-  const bmp = await createImageBitmap(file, {imageOrientation: 'from-image'});
-  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+// Every picture is drawn onto a canvas and saved again before it is uploaded,
+// so nothing but the pixels survives: no EXIF (GPS location, camera, date),
+// XMP, IPTC, comments or extra images. The EXIF rotation flag is applied while
+// drawing, so a photo that relied on it is stored the right way up.
+async function decodeUpright(file) {
+  try {
+    const bmp = await createImageBitmap(file, {imageOrientation: 'from-image'});
+    return {src: bmp, w: bmp.width, h: bmp.height};
+  } catch (e) {
+    // Browsers without that option: an <img> also applies the rotation flag.
+    const img = new Image(), url = URL.createObjectURL(file);
+    try { img.src = url; await img.decode(); } finally { URL.revokeObjectURL(url); }
+    return {src: img, w: img.naturalWidth, h: img.naturalHeight};
+  }
+}
+async function reencode(file, maxSide) {
+  const {src, w, h} = await decodeUpright(file);
+  const scale = maxSide ? Math.min(1, maxSide / Math.max(w, h)) : 1;
   const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
-  const ctx = c.getContext('2d'); ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  c.width = Math.max(1, Math.round(w * scale)); c.height = Math.max(1, Math.round(h * scale));
+  const ctx = c.getContext('2d'); ctx.drawImage(src, 0, 0, c.width, c.height);
+  if (src.close) src.close();
   let type = 'image/jpeg';
-  if (file.type === 'image/png') {
+  if (file.type !== 'image/jpeg') {   // keep transparency, if the picture has any
     const px = ctx.getImageData(0, 0, c.width, c.height).data;
     for (let i = 3; i < px.length; i += 4) if (px[i] < 255) { type = 'image/png'; break; }
   }
-  const blob = await new Promise(r => c.toBlob(r, type, 0.85));
+  const blob = await new Promise(r => c.toBlob(r, type, maxSide ? 0.85 : 0.92));
+  if (!blob) throw new Error('the browser could not save it');
   const name = file.name.replace(/\.[^.]+$/, '') + (type === 'image/png' ? '.png' : '.jpg');
   return new File([blob], name, {type});
 }
 async function addPictures(files) {
   for (let file of files) {
     if (!file.type.startsWith('image/')) { show('error', file.name + ' is not a picture.'); continue; }
+    if (file.type === 'image/gif' &&
+        await ask(file.name + ' is a GIF. Pictures are saved again without their hidden data, ' +
+                  'so an animated GIF becomes a still picture.', [['Add it', true], ['Skip it', false]]) !== true) continue;
+    let maxSide = null;
     if (file.size > 500 * 1024) {
       const kb = Math.round(file.size / 1024);
-      const canResize = file.type !== 'image/gif';
-      const pick = await ask(file.name + ' is ' + kb + ' KB, over 500 KB, so the page will load slowly.' +
-        (canResize ? ' Resize it to at most 1600 pixels wide? (This also removes the photo\'s location data.)' : ' GIF pictures can\'t be resized here.'),
-        (canResize ? [['Resize', 'resize', 'primary']] : []).concat([['Keep as it is', 'keep'], ['Skip it', null]]));
+      const pick = await ask(file.name + ' is ' + kb + ' KB, over 500 KB, so the page will load slowly. ' +
+        'Resize it to at most 1600 pixels wide? Either way, its location and camera data are removed.',
+        [['Resize', 'resize', 'primary'], ['Keep full size', 'keep'], ['Skip it', null]]);
       if (!pick) continue;
-      if (pick === 'resize') {
-        try { file = await resize(file); } catch (e) { show('error', 'Could not resize ' + file.name + ': ' + e); continue; }
-        if (file.size > 500 * 1024) show('warn', file.name + ' is still ' + Math.round(file.size / 1024) + ' KB after resizing.');
-      }
+      if (pick === 'resize') maxSide = 1600;
     }
+    try { file = await reencode(file, maxSide); }
+    catch (e) { show('error', 'Could not add ' + file.name + ' (it could not be read as a picture): ' + e.message); continue; }
+    if (maxSide && file.size > 500 * 1024) show('warn', file.name + ' is still ' + Math.round(file.size / 1024) + ' KB after resizing.');
     dirty = true; await saveDraft();
     if (!key) { show('error', 'Could not save the draft, so the picture was not added.'); return; }
     $('busy').textContent = 'Adding ' + file.name + '…';

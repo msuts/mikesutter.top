@@ -13,7 +13,9 @@ live site is built with). Then the form opens in your browser.
 - **New post**: choose trip report or article, fill in the park and dates
   (or the title), and write in Markdown. "Load a .md or .txt file" fills the
   box from a file; "Add pictures" (or dragging pictures onto the box) adds
-  them at the cursor. Pictures over 500 KB get an offer to shrink them.
+  them at the cursor. Every picture is saved again in the browser (turned
+  upright first), which removes its hidden data: GPS location, camera,
+  date. Pictures over 500 KB also get an offer to shrink them.
 - **Edit a page**: pick any article or trip report, change it, publish it.
 - **Preview** shows the page exactly as the site will, with the same checks.
 - **Publish** saves the page, lists it on its section page, adds a dated
@@ -57,5 +59,6 @@ pushes after you answer `y`. GitHub Actions then builds and deploys the site
   `videogames/` at the top level: they are regenerated.
 
 To preview from the command line, run `python _build.py` and open
-`index.html`. Details: the notes at the top of `_build.py` (content format),
+`index.html`. To run the tests (pictures reach the site without location
+data): `python -m unittest discover tests`. Details: the notes at the top of `_build.py` (content format),
 `_new.py`, `_publish.py` and `_form.py`.

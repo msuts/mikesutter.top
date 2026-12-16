@@ -10,6 +10,7 @@ __pycache__/
 !/_content/
 !/css/
 !/.github/
+!/tests/
 
 # Drafts the form (_form.py) saves while you write.
 /_drafts/
