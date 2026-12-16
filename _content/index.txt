@@ -7,11 +7,11 @@ Welcome to my website.
 On this site, you'll find pages about my different interests and hobbies, as well as stuff I've made myself.
 
 ## Latest Updates
+<b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/251101.BuschGardensTampaBay.html">Busch Gardens Tampa Bay</a>.
 <b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250829.LunaParkAndDenosWonderWheel.html">Luna Park and Deno's Wonder Wheel</a>.
 <b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250801.MoreysPiers.html">Morey's Piers</a>.
 <b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250711.BuschGardensWilliamsburg.html">Busch Gardens Williamsburg</a>.
 <b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250708.FamilyKingdom.html">Family Kingdom</a>.
-<b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250606.Knoebels.html">Knoebels</a>.
 
 ## Pages
 Roller Coasters & Amusement Parks | parks | Trip reports and more on the amusement industry
