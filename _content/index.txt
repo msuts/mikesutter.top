@@ -7,6 +7,7 @@ Welcome to my website.
 On this site, you'll find pages about my different interests and hobbies, as well as stuff I've made myself.
 
 ## Latest Updates
+<b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250708.FamilyKingdom.html">Family Kingdom</a>.
 <b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250606.Knoebels.html">Knoebels</a>.
 <b>12/16/2026</b> - Added a trip report for <a href="./parks/trips/250509.SixFlagsGreatAdventure.html">Six Flags Great Adventure</a>.
 <b>2/23/2025</b> - Added the Thoughts page and first Thoughts article. Don't call it a manifesto.
